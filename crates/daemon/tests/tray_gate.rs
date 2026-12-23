@@ -43,6 +43,36 @@ mod tests {
     }
 
     #[test]
+    fn tray_names_the_icon_directories_so_a_stale_cache_can_fall_back() {
+        let runtime = Runtime::new_current_thread().enable_all().build().unwrap();
+        let mut rig = Rig::new();
+        let data = rig.session().dir.path().join("data");
+        let icons = data.join("icons/hicolor/scalable/status");
+        fs::create_dir_all(&icons).unwrap();
+        for model in ["buds", "pro", "max"] {
+            fs::write(
+                icons.join(format!("pods-{model}-symbolic.svg")),
+                "<svg xmlns=\"http://www.w3.org/2000/svg\"/>",
+            )
+            .unwrap();
+        }
+        let expected = icons.to_str().unwrap().to_owned();
+        rig.prepare(move |command| {
+            command.env("XDG_DATA_HOME", data);
+        });
+        let address = rig.session_bus().to_owned();
+        let (_watcher, mut requests) = runtime.block_on(watcher(&address));
+        rig.start();
+        let bus = runtime.block_on(owned_connection(&address, rig.daemon()));
+        runtime.block_on(async {
+            registered(&mut requests).await;
+            let path = property(&bus, ITEM_PATH, ITEM, "IconThemePath").await;
+            assert_eq!(String::try_from(path).unwrap(), expected);
+        });
+        rig.finish();
+    }
+
+    #[test]
     fn tray_respects_overrides_and_desktop_integrations() {
         let runtime = Runtime::new_current_thread().enable_all().build().unwrap();
         // The shell's answer wins over the folder; with no shell the folder decides.

@@ -1,3 +1,6 @@
+use std::env;
+use std::path::{Path, PathBuf};
+
 use pods_core::command::{Command, NoiseTarget};
 use pods_core::state::State;
 use zbus::ObjectPath;
@@ -15,7 +18,40 @@ pub(super) const ITEM_PATH: &str = "/StatusNotifierItem";
 const PIXMAP_SIZES: [i32; 5] = [16, 22, 24, 32, 48];
 const ARGB_BYTES: usize = 4;
 const ATTENTION_ICON: &str = "battery-caution-symbolic";
+const STATUS_ICON_DIR: &str = "icons/hicolor/scalable/status";
+const ICON_FILE: &str = "pods-buds-symbolic.svg";
+const DEFAULT_DATA_DIRS: [&str; 2] = ["/usr/local/share", "/usr/share"];
 type Pixmaps = Vec<(i32, i32, Vec<u8>)>;
+
+fn has_icons(directory: &Path) -> bool {
+    directory.join(ICON_FILE).is_file()
+}
+
+fn icon_theme_directory() -> Option<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Some(root) = env::current_exe()
+        .ok()
+        .and_then(|exe| Some(exe.parent()?.parent()?.to_path_buf()))
+    {
+        candidates.push(root.join("icons"));
+        candidates.push(root.join("share").join(STATUS_ICON_DIR));
+    }
+    if let Some(data_home) = super::xdg_home("XDG_DATA_HOME", ".local/share") {
+        candidates.push(data_home.join(STATUS_ICON_DIR));
+    }
+    let data_dirs: Vec<PathBuf> = match env::var_os("XDG_DATA_DIRS") {
+        Some(dirs) if !dirs.is_empty() => env::split_paths(&dirs).collect(),
+        _ => DEFAULT_DATA_DIRS.iter().map(PathBuf::from).collect(),
+    };
+    candidates.extend(
+        data_dirs
+            .into_iter()
+            .map(|directory| directory.join(STATUS_ICON_DIR)),
+    );
+    candidates
+        .into_iter()
+        .find(|directory| has_icons(directory))
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Icon {
@@ -169,6 +205,13 @@ impl Item {
     #[zbus(property(emits_changed_signal = "false"))]
     fn icon_name(&self) -> &'static str {
         self.presentation.icon.name()
+    }
+
+    #[zbus(property(emits_changed_signal = "const"))]
+    fn icon_theme_path(&self) -> String {
+        icon_theme_directory()
+            .and_then(|directory| directory.into_os_string().into_string().ok())
+            .unwrap_or_default()
     }
 
     #[zbus(property(emits_changed_signal = "false"))]
